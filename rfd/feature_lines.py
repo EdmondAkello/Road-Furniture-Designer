@@ -40,7 +40,7 @@ V_TOL = 0.005               # m: level tolerance for elevation points (against t
 MAX_LENGTH = 5000.0         # m: a longer feature line is written in pieces
 WIDENING_CODES = ("WIDEN", "BAYEDGE")
 # kerb lines and other plan edges a corridor or grading targets: islands and bay kerbs, accesses, roundabouts
-KERB_CODES = ("KERB", "ACCESS", "RBEDGE", "APRON")
+KERB_CODES = ("KERB", "ACCESS", "RBEDGE", "APRON", "JEDGE")
 
 Pt3 = Tuple[float, float, float]
 

@@ -1194,6 +1194,55 @@ class SignStore(QObject):
         self.trim_for_widenings()
         return n
 
+    @journaled("Reshape a junction")
+    def edit_junction(self, new, old):
+        """Write a junction edited by its handles (rfd.junction_edit) and bring its signs along. Returns the
+        pieces rebuilt."""
+        for it in new.items:                            # refuse before anything is written
+            if it.piece != "approach_splay":
+                new.build([it])
+        n = self.junctions.apply_edit(new, old)
+        if new.kit == "RBT":
+            rule = f"junction:{new.pl.junction_id}"
+            self._delete_signs([f.id() for f in self.signs.getFeatures()
+                                if f["rule"] == rule and f["status"] == "proposed"])
+            self._roundabout_signs(new.pl)
+            self.trim_for_roundabouts()
+        else:
+            self.refresh_junction_warnings()
+            self.trim_for_widenings()
+        return n
+
+    @journaled("Change a junction's type")
+    def swap_junction(self, junction_id, kit, splay=None):
+        """Another type of junction in the same place, with the same minor road. Dimensions changed from the
+        first type's drawing do not carry over. Returns (pieces, findings, signs)."""
+        from .rfd import junctions as J
+        from .rfd.junction_edit import convert
+        old = self.junctions.edit_of(junction_id)
+        if old is None or kit not in self.junctions.HANDLED:
+            raise ValueError("Only junctions, accesses and roundabouts can change type")
+        g = old.item("roundabout") or old.item("guides") or (old.items[0] if old.items else None)
+        pl, params = convert(old.pl, old.kit, dict(g.params) if g else {}, kit, self.al)
+        main = self.junctions.main_of(pl)
+        for it in J.kit_items(self.junctions.templates, kit):
+            own = params if kit != "FREE" or it["piece"] == "free_junction" else {}
+            J.build_piece(main, pl, it["piece"], it.get("corner", ""), dict(it.get("params") or {}, **own),
+                          self.junctions.templates)     # refuse before the old one goes
+        self.remove_junction(junction_id)
+        return self.add_junction(pl, kit, "", kit != "RBT", params or None, kit != "RBT", splay)
+
+    @journaled("Fit a junction to a plan")
+    def fit_junction(self, junction_id, lines):
+        """Kerb returns fitted to existing lines (project coordinates). Returns {corner: (R2, mean miss)}."""
+        old = self.junctions.edit_of(junction_id)
+        if old is None:
+            raise ValueError("Select a junction")
+        new, found = old.fit(lines)
+        if found:
+            self.edit_junction(new, old)
+        return found
+
     @journaled("Rescale a junction")
     def set_junction_scale(self, junction_id, scale):
         self.junctions.set_scale(junction_id, scale)

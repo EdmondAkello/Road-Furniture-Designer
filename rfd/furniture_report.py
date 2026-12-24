@@ -26,6 +26,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Tuple
 
+from .junctions import kit_label
 from .alignment import format_station
 
 CENTRE_BOTH = {"LM24", "LM25", "LM32"}          # continuous: no overtaking in either direction
@@ -678,13 +679,13 @@ def junction_checks(al, junctions) -> List[Check]:
             sta = j.get("sta") or 0.0
             for level, text in approach_splay_findings(j["minor_splay"]):
                 out.append(Check("junction_sight", sta, sta, "Both",
-                                 f"type {j.get('kit', '')} junction at {_ch(al, sta)}: {text}", level))
+                                 f"{kit_label(j.get('kit', ''))} junction at {_ch(al, sta)}: {text}", level))
     for j in junctions:
         if j.get("bay") or not j.get("sight"):
             continue
         sta = j.get("sta") or 0.0
         for level, text in splay_findings(j["sight"]):
-            what = "private access" if j.get("access") else f"type {j.get('kit', '')} junction"
+            what = "private access" if j.get("access") else f"{kit_label(j.get('kit', ''))} junction"
             out.append(Check("junction_sight", sta, sta, "Both", f"{what} at {_ch(al, sta)}: {text}", level))
     for j in junctions:
         if j.get("bay") or j.get("rbt"):
@@ -694,7 +695,7 @@ def junction_checks(al, junctions) -> List[Check]:
             continue
         side = "left" if j.get("side") == "L" else "right"
         where = (f"private access at {_ch(al, sta)} on the {side}" if j.get("access")
-                 else f"type {j.get('kit', '')} junction at {_ch(al, sta)}, minor road on the {side}")
+                 else f"{kit_label(j.get('kit', ''))} junction at {_ch(al, sta)}, minor road on the {side}")
         if a < SKEW_MINIMUM:
             out.append(Check("junction_skew", sta, sta, "Both", f"{where}: crossing angle {a:.0f} deg is below the "
                              f"absolute minimum of {SKEW_MINIMUM:.0f} deg (RDM 1.3 9.2.3)", "issue", {"angle": a}))

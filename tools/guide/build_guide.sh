@@ -16,6 +16,7 @@ python3 "$ROOT/tools/build_plugin.py" >/dev/null
 python3 "$HERE/make_guide_road.py" "$OUT/guide_road.xml"
 QT_QPA_PLATFORM=offscreen "$PY" "$HERE/make_figures.py" "$OUT/guide_road.xml" DEMO-ROAD "$OUT/figures" "Demonstration road"
 rm -rf "$OUT/figures/_work"
+QT_QPA_PLATFORM=offscreen "$PY" "$HERE/make_junction_figures.py" "$OUT/figures"
 cp "$HERE/guide.css" "$OUT/"
 sed -e "s/{{VERSION}}/$VERSION/g" -e "s/{{DATE}}/$(date '+%B %Y')/g" "$HERE/user_guide.html" > "$OUT/user-guide.html"
 mkdir -p "$DOCS"

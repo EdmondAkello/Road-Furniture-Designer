@@ -39,7 +39,7 @@ TRIGGERS = ("sta", "bearing_deg", "scale", "edge_m")
 # kept with a bay / lane / ramp record (Widenings table, checks, feature lines)
 BAY_KEYS = ("stations", "side", "entry", "exit", "depth", "kind", "bay", "width", "paved", "grade", "material",
             "rolling", "speed", "reason", "origin", "heading", "angle", "bed_depth", "clipped", "angle_used")
-NO_PAINT = ("KERB", "GUIDE", "WIDEN", "BAYEDGE", "SPLAY-A", "SPLAY-S", "SPLAY-M", "ACCESS", "ACCESS-P", "PIPE", "RBEDGE", "APRON",
+NO_PAINT = ("KERB", "GUIDE", "WIDEN", "BAYEDGE", "SPLAY-A", "SPLAY-S", "SPLAY-M", "ACCESS", "ACCESS-P", "PIPE", "RBEDGE", "APRON", "JEDGE",
             "RAMP", "RAMPBED", "RAMPMOUND")
 STYLE = {   # code -> (colour, width mm, dashed)
     "KERB": ("40,40,40", 0.6, False), "GUIDE": ("120,120,120", 0.2, True),
@@ -49,6 +49,8 @@ STYLE = {   # code -> (colour, width mm, dashed)
     "WIDEN": ("60,60,60", 0.45, True), "WM-BUSSTOP": ("70,110,170", 0.4, False), "AM03": ("70,110,170", 0.3, False), "AM06": ("70,110,170", 0.3, False), "AM07": ("70,110,170", 0.3, False),
     "LM05": ("70,110,170", 0.4, False), "LM26": ("70,110,170", 0.4, False), "LM03": ("70,110,170", 0.4, False), "BUSPLAT": ("90,90,90", 0.3, False), "BAYEDGE": ("40,40,40", 0.5, False),
     "SPLAY-A": ("40,150,60", 0.3, True), "SPLAY-S": ("200,40,40", 0.35, True), "SPLAY-M": ("200,120,20", 0.35, True),
+    "JEDGE": ("40,40,40", 0.6, False), "AM01": ("70,110,170", 0.3, False), "AM02": ("70,110,170", 0.3, False),
+    "AM04": ("70,110,170", 0.3, False), "AM05": ("70,110,170", 0.3, False),
     "RBEDGE": ("40,40,40", 0.6, False), "APRON": ("90,90,90", 0.4, True),
     "TM04": ("70,110,170", 0.4, True),
     "ACCESS": ("60,60,60", 0.5, False), "ACCESS-P": ("110,110,110", 0.25, False), "PIPE": ("40,90,200", 0.4, False), "SHELTER": ("120,120,120", 0.3, True),
@@ -200,6 +202,8 @@ class JunctionStore(QObject):
             items = J.kit_items(self.templates, kit, guides, splays, second_leg)
         if params:
             for it in items:
+                if kit == "FREE" and it["piece"] != "free_junction":
+                    continue
                 it["params"] = dict(it.get("params") or {}, **params)
         if pl.role == "minor" and pl.our_station is not None and not piece and splays and kit in J.JUNCTION_KITS:
             sp = {k: v for k, v in (splay or {}).items() if k == "criteria" and v}
@@ -281,13 +285,15 @@ class JunctionStore(QObject):
             self._rebuild(f["piece_uuid"], {name: value})
             self.changed.emit()
 
-    def piece_at(self, x, y, tol=5.0):
-        """(piece_uuid, junction_id, role) of the placed piece nearest the point, within tol m; None if none."""
+    def piece_at(self, x, y, tol=5.0, skip=None):
+        """(piece_uuid, junction_id, role) of the placed piece nearest the point, within tol m; None if none.
+        skip: marking codes to pass over (guide lines, widenings and splays unless given)."""
+        skip = self.FOOTPRINT_SKIP if skip is None else skip
         from qgis.core import QgsFeatureRequest, QgsRectangle
         pt = QgsGeometry.fromPointXY(QgsPointXY(x, y))
         best = None
         for f in self.layer.getFeatures(QgsFeatureRequest().setFilterRect(QgsRectangle(x - tol, y - tol, x + tol, y + tol))):
-            if f["code"] in self.FOOTPRINT_SKIP:
+            if f["code"] in skip:
                 continue
             d = f.geometry().distance(pt)
             if d <= tol and (best is None or d < best[0]):
@@ -313,6 +319,48 @@ class JunctionStore(QObject):
             g = self._group(pu)
             if g and self._rebuild(pu, {"sta": float(g[0]["sta"]) + delta}):
                 n += 1
+        self.layer.triggerRepaint()
+        self.changed.emit()
+        return n
+
+    # ------------------------------------------------------------------ handles
+    HANDLED = J.JUNCTION_KITS + J.SIGNAL_KITS + ("ACCESS", "RBT", "FREE")
+
+    def edit_of(self, junction_id):
+        """The junction as a rfd.junction_edit.Edit, or None (a bay, a lane, or no such junction)."""
+        from .rfd.junction_edit import Edit, Item
+        items, pl, kit = {}, None, ""
+        for f in self.layer.getFeatures():
+            if f["junction_id"] != junction_id or f["piece_uuid"] in items:
+                continue
+            if f["kit"] not in self.HANDLED:
+                return None
+            if pl is None:
+                def num(n, d=None, f=f):
+                    x = f[n]
+                    return d if x is None or (hasattr(x, "isNull") and x.isNull()) else float(x)
+                kit = f["kit"]
+                pl = J.Placement(num("sta"), math.radians(num("bearing_deg")), num("scale", 1.0), num("edge_m"),
+                                 junction_id=junction_id, role=f["role"] or "main", main_ref=f["main_ref"] or "",
+                                 our_station=num("our_sta"))
+            try:
+                prm = json.loads(f["params"] or "{}")
+            except ValueError:
+                prm = {}
+            items[f["piece_uuid"]] = Item(f["piece_uuid"], f["piece"], f["corner"] or "", prm)
+        return Edit(self.main_of(pl), pl, kit, items.values(), self.templates) if pl else None
+
+    def apply_edit(self, new, old):
+        """Write what an edit changed. Returns the pieces rebuilt."""
+        n = 0
+        moved = (new.pl.station, new.pl.bearing) != (old.pl.station, old.pl.bearing)
+        for it in new.changed(old):
+            over = {"params": json.dumps(it.params)}
+            if moved:
+                over.update(sta=new.pl.station, bearing_deg=math.degrees(new.pl.bearing))
+                if new.pl.role != "minor":
+                    over["our_sta"] = new.pl.station
+            n += bool(self._rebuild(it.puuid, over))
         self.layer.triggerRepaint()
         self.changed.emit()
         return n

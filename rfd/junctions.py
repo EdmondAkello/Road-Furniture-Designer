@@ -19,6 +19,7 @@ Pure Python (no QGIS) so the plugin and the tests share it.
 """
 from __future__ import annotations
 
+import functools
 import json
 import math
 import uuid as _uuid
@@ -33,8 +34,13 @@ SKEW_PREFERRED = (75.0, 120.0)      # RDM 1.3 9.2.3: crossing angle preferably 7
 SKEW_MINIMUM = 60.0                 # absolute minimum
 
 
+@functools.lru_cache(maxsize=2)
+def _template_text(path) -> str:
+    return Path(path).read_text(encoding="utf-8")
+
+
 def load_templates(path=None) -> dict:
-    return json.loads(Path(path or DATA).read_text(encoding="utf-8"))
+    return json.loads(_template_text(path or DATA))
 
 
 def pieces_for(templates: dict, jtype: Optional[str] = None) -> List[str]:
@@ -360,11 +366,11 @@ def teardrop(start, widest, end, width, head) -> List[Pt]:
     for i in range(n + 1):
         u = start + (end - start) * i / n
         if u <= widest:
-            t = (u - start) / (widest - start)
+            t = min((u - start) / (widest - start), 1.0)
             w = width / 2 * math.sin(math.pi / 2 * t) ** 0.55
         else:
             t = (u - widest) / (end - widest)
-            w = width / 2 * (1 - t) ** 1.15
+            w = width / 2 * max(1 - t, 0.0) ** 1.15      # t can round to just over 1
         pts_r.append((u, -w))
     w0 = min(head, width / 2)
     pts_r[0] = (start, 0.0)
@@ -480,6 +486,7 @@ class Part:
     code: str                       # marking code (HM07, TM07 ...), KERB or GUIDE
     pts: List[Pt]                   # world coordinates
     closed: bool = False
+    tag: str = ""                   # what a guide line is: return:left_turn, return:other
 
 
 @dataclass
@@ -628,6 +635,10 @@ def build_piece(al, pl: Placement, piece: str, corner: str = "", params: Optiona
         return _access(F, spec, P, piece)
     elif piece == "roundabout":
         return _roundabout(F, spec, P, piece)
+    elif piece == "free_junction":
+        from . import free_junction as FJ
+        raw, qf = FJ.build(F.p0, P, F.al)
+        return Piece(piece, spec["name"], "junction", "", [Part(c, pts, closed) for c, pts, closed in raw], qf, P)
     elif piece == "signal_crossroads":
         return _signal_crossroads(F, spec, P, piece, T)
     else:
@@ -737,6 +748,12 @@ def three_centred_return(p0: Pt, d: Pt, sgn: int, r2: float, step: float = 0.5) 
     return [(x + xs, y) for x, y in pts]
 
 
+def return_r2(P: dict, corner: str) -> float:
+    """R2 of the three-centred kerb return on a corner: its own value (r2_left_turn / r2_other), the one set for
+    both (r2), or half the return radius within RDM 1.3's 8-12 m."""
+    return float(P.get(f"r2_{corner}") or P.get("r2") or min(max(P["return_radius"] / 2.0, 8.0), 12.0))
+
+
 def _guides(F: Frame, spec, P, piece) -> Piece:
     """Construction lines in a frame with the main edge as the x-axis (x along the chainage, y to the minor road)."""
     s = F.s
@@ -770,12 +787,12 @@ def _guides(F: Frame, spec, P, piece) -> Piece:
             continue
         corner = "left_turn" if sgn == -F.sigma else "other"
         slip = (P.get("slip") or {}).get(corner)
+        r2 = return_r2(P, corner)
         if P.get("three_centred", True) and slip:
             # a corner island: the turning roadway (slip) runs behind it, so the bellmouth is widened and the
             # return starts from the widened edges, clear of the island by the slip width (RDM/1/3/2/01)
-            r2 = P.get("r2") or min(max(P["return_radius"] / 2.0, 8.0), 12.0)
             curve, wid = _return_behind_island(F, corner, p0, (dx, dy), sgn, r2 * s, slip * s, W)
-            parts.append(Part("GUIDE", [W(*p) for p in curve]))
+            parts.append(Part("GUIDE", [W(*p) for p in curve], tag=f"return:{corner}"))
             # the widened edges and their tapers back to the road edges
             taper = float(P.get("slip_taper", 30.0)) * s
             x0 = curve[0][0]
@@ -792,9 +809,8 @@ def _guides(F: Frame, spec, P, piece) -> Piece:
             t2 = back
         elif P.get("three_centred", True):
             # RDM 1.3 Figure 9.25: three-centred return R1 : R2 : R3 = 2 : 1 : 3, R2 8-12 m
-            r2 = P.get("r2") or min(max(P["return_radius"] / 2.0, 8.0), 12.0)
             curve = three_centred_return(p0, (dx, dy), sgn, r2 * s)
-            parts.append(Part("GUIDE", [W(*p) for p in curve]))
+            parts.append(Part("GUIDE", [W(*p) for p in curve], tag=f"return:{corner}"))
             t2 = curve[-1]
         else:
             cx = p0[0] + (R - (R - p0[1]) * n[1]) / n[0]
@@ -871,7 +887,7 @@ def _signal_crossroads(F: Frame, spec, P, piece, T) -> Piece:
             a1 = math.atan2(T2[1] - C[1], T2[0] - C[0])
             da = math.remainder(a1 - a0, 2 * math.pi)
             parts.append(Part("GUIDE", [(C[0] + R * math.cos(a0 + da * k / 24), C[1] + R * math.sin(a0 + da * k / 24))
-                                        for k in range(25)]))
+                                        for k in range(25)], tag="return"))
             # this corner's road edges, on from its tangent points
             parts.append(Part("GUIDE", [T1, add(T1, t, (1 if (T1[0] - ctr[0]) * t[0] + (T1[1] - ctr[1]) * t[1] > 0 else -1) * 40.0)]))
             parts.append(Part("GUIDE", [T2, add(T2, d, (1 if (T2[0] - ctr[0]) * d[0] + (T2[1] - ctr[1]) * d[1] > 0 else -1) * 40.0)]))
@@ -1057,6 +1073,35 @@ def splay_findings(sight: dict) -> List[Tuple[str, str]]:
         out.append((lvl, f"{o['layer']} feature {o['fid']} is inside the {what} visibility splay "
                          f"{'up' if o['dir'] == 'up' else 'down'} the chainage ({sight.get('ref', '')})"))
     return out
+
+
+def place_free(al, x: float, y: float, arms=(), drive: str = "L", others=(), **kw) -> Tuple[Placement, dict]:
+    """(placement, parameters) of a junction of the user's own shape centred on our road at the point nearest
+    (x, y). Its arms: our road's, those of other alignments passing within 20 m, and `arms`, bearings in radians."""
+    from . import free_junction as FJ
+    from . import roundabouts as RB
+    so = al.station_offset(x, y)
+    if not so.in_range:
+        raise ValueError("Beyond the alignment ends")
+    cx, cy, _ = al.point_at(so.station)
+    found = RB.auto_arms(al, cx, cy, 20.0, others=others)
+    found += [{"bearing": b, "src": "click", "half": 3.5} for b in arms]
+    rows: List[dict] = []
+    for a in RB.merge_arms(found, 10.0):
+        rows.append(FJ.make_arm(rows, a["bearing"], a["src"], a["half"]))
+    P = {"drive": "R" if drive == "R" else "L", "outline": True, "arms": rows, "elements": []}
+    return Placement(so.station, free_bearing(al, so.station, rows), **kw), P
+
+
+def free_bearing(al, station: float, arms) -> float:
+    """The side road a free junction's sight triangles look from: its first arm not on our road that leaves it
+    by 10 degrees or more, else square to our road."""
+    h = al.point_at(station)[2]
+    for a in arms:
+        b = math.radians(a["bearing_deg"])
+        if a.get("src") != "ours" and abs(math.sin(b - h)) >= math.sin(math.radians(10.5)):
+            return b
+    return h + math.pi / 2
 
 
 def place_roundabout(al, x: float, y: float, **kw) -> Placement:
@@ -1733,6 +1778,13 @@ def skew_degrees(al, pl: Placement) -> float:
 # --------------------------------------------------------------------------- junction warning signs
 JUNCTION_KITS = ("A-1", "A-2", "B", "B-Mod", "C")
 SIGNAL_KITS = ("SIG",)
+
+
+def kit_label(kit: str) -> str:
+    """How a junction's type reads in lists and checks."""
+    return "own-shape" if kit == "FREE" else f"type {kit}"
+
+
 WARN_CODES = ("W1", "W2", "W5", "W11", "W12", "W46")
 CROSS_TOL = 10.0                    # m: side roads on opposite sides closer than this make a crossroads
 STAGGER = 60.0                      # m: RDM 6.2 4.2.1 - staggered crossroads sign where junctions are this close

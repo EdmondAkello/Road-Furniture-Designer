@@ -15,11 +15,17 @@
 
 - **Proposed from the geometry:** curve and grade warnings, chevrons, no-overtaking signs and lines (passing sight distance), edge and centre lines, road studs and embankment barriers, from the alignment, profile and corridor (RDM 6.1, 6.2 and 1.3).
 - **Placed by the designer where it is a design decision:** speed limit zones, humps and crossings (RDM 6.4), junction islands with their widenings and visibility splays, roundabouts, private accesses, bus and truck bays, climbing and descending lanes, brake check areas and escape ramps. Chainage, offset, side and facing follow every move.
+- **Any junction, on any plan:** start from a line drawn in QGIS, no LandXML needed. Place a standard type and drag its handles, fit it to existing kerbs, or build your own shape with as many arms, islands, lines and arrows as it needs, for traffic on the left or the right.
 - **Outputs:** a live inventory (Excel Tables and CSV) for the QTO; an A3 report with plans, long sections, a strip diagram, schedules and checks (PDF, PNG, Excel); a georeferenced DXF that pastes into Civil 3D at true coordinates; road edges and widenings as LandXML feature lines.
 - **Open criteria:** Kenya RDM (2025) by default and AASHTO 2011 included, as data files you can extend; 251 RDM 6.2 signs plus supplementary signs from WSCM/84/2/01.
 - **Nothing to install:** QGIS 3.44 to 4.x (Qt5 and Qt6), Python standard library only.
 
 [User guide](docs/user-guide/user-guide.html) · [Install](#install-the-qgis-plugin) · [Changelog](CHANGELOG.md) · [Cite](#citation)
+
+<p align="center">
+  <img src="docs/user-guide/figures/fig_junction_own_shape.png" alt="A five-arm junction of the user's own shape with its handles, islands, crossings and a turning lane" width="75%">
+</p>
+<p align="center"><sub>A junction of your own shape: five arms, a turning lane, islands, crossings and give way lines, each with its handles.</sub></p>
 
 ## About
 
