@@ -13,7 +13,7 @@ from qgis.PyQt.QtWidgets import (
 from qgis.core import QgsCoordinateReferenceSystem, QgsProject
 
 from .compat import MSG_INFO, MSG_LEVELS, MSG_SUCCESS, MSG_WARNING
-from .maptool import PlaceJunctionTool, PlaceSignTool
+from .maptool import PlaceJunctionTool, PlaceSignTool, ReshapeJunctionTool
 from .rfd.junctions import BAY_KITS as J_BAY_KITS
 from .rfd.alignment import alignment_names, format_station
 from .rfd.legend import SCHEMES, summary as legend_summary
@@ -46,8 +46,10 @@ class RsdDock(QDockWidget):
         # project row
         row = QHBoxLayout()
         self.btn_new = QPushButton("New project…")
+        self.btn_line = QPushButton("From a line…")
+        self.btn_line.setToolTip("Start from a road drawn or traced as a line in QGIS, without a LandXML: select the "
+                                 "line in its layer first, or take the longest one")
         self.btn_open = QPushButton("Open…")
-        row.addWidget(self.btn_new); row.addWidget(self.btn_open)
         self.btn_undo = QPushButton("Undo"); self.btn_redo = QPushButton("Redo")
         for b in (self.btn_undo, self.btn_redo):
             b.setEnabled(False); b.setMaximumWidth(60)
@@ -58,6 +60,10 @@ class RsdDock(QDockWidget):
         from .links import open_guide
         self.btn_guide.clicked.connect(open_guide)
         row.addWidget(self.btn_guide)
+        first = QHBoxLayout()                           # two rows, so the dock still fits beside another panel
+        for b in (self.btn_new, self.btn_line, self.btn_open):
+            first.addWidget(b)
+        lay.addLayout(first)
         lay.addLayout(row)
         self.lbl_project = QLabel("No project open")
         self.lbl_project.setWordWrap(True)
@@ -563,6 +569,47 @@ class RsdDock(QDockWidget):
                                   "whole junction. The piece is rebuilt from its template there.")
         jrow = QHBoxLayout(); jrow.addWidget(self.btn_jplace); jrow.addWidget(self.btn_jmove)
         jl.addLayout(jrow)
+        self.btn_jshape = QPushButton("Reshape"); self.btn_jshape.setCheckable(True)
+        self.btn_jshape.setToolTip("Click a junction and drag its handles: the junction point, the minor road, each kerb "
+                                   "return, the island, the tapers, or a roundabout's circles and arms")
+        self.btn_jswap = QPushButton("Swap type")
+        self.btn_jswap.setToolTip("Put the type chosen above in place of the selected junction, on the same roads. "
+                                  "Dimensions you changed go back to the new type's drawing. Undo brings it back.")
+        self.btn_jfit = QPushButton("Fit to plan…")
+        self.btn_jfit.setToolTip("Give the selected junction's kerb returns the radii of the kerbs in a line layer")
+        jrow2 = QHBoxLayout()
+        for b in (self.btn_jshape, self.btn_jswap, self.btn_jfit):
+            jrow2.addWidget(b)
+        jl.addLayout(jrow2)
+        # a junction of the user's own shape: what to add, its traffic side, and saved shapes
+        self.grp_free = QGroupBox("Own shape: add to the selected junction")
+        gf = QVBoxLayout(self.grp_free)
+        from .rfd.free_junction import ARROWS, ELEMENTS
+        self.cmb_felem = QComboBox()
+        self.cmb_felem.addItem("Arm (another road)", "arm")
+        for k, v in ELEMENTS.items():
+            self.cmb_felem.addItem(v[0], k)
+        self.cmb_farrow = QComboBox()
+        for k, v in ARROWS.items():
+            self.cmb_farrow.addItem(v, k)
+        self.btn_fadd = QPushButton("Add on map"); self.btn_fadd.setCheckable(True)
+        self.btn_fadd.setToolTip("Click where the element goes. An island of any shape or an edge line takes several "
+                                 "clicks, then a right-click. Delete over a handle removes what it belongs to; a "
+                                 "double-click on it lets you type the value.")
+        fr = QHBoxLayout(); fr.addWidget(self.cmb_felem, 1); fr.addWidget(self.btn_fadd)
+        gf.addLayout(fr); gf.addWidget(self.cmb_farrow)
+        self.cmb_fdrive = QComboBox()
+        self.cmb_fdrive.addItem("Traffic keeps left", "L"); self.cmb_fdrive.addItem("Traffic keeps right", "R")
+        from qgis.core import QgsSettings
+        self.cmb_fdrive.setCurrentIndex(1 if QgsSettings().value("RoadFurnitureDesigner/drive", "L") == "R" else 0)
+        self.btn_fsave = QPushButton("Save shape…"); self.btn_fload = QPushButton("Use a saved shape…")
+        self.btn_fload.setCheckable(True)
+        self.btn_fload.setToolTip("Place a shape saved from another junction: click the centre, then the direction of "
+                                  "its first arm")
+        fr2 = QHBoxLayout(); fr2.addWidget(self.btn_fsave); fr2.addWidget(self.btn_fload)
+        gf.addWidget(self.cmb_fdrive); gf.addLayout(fr2)
+        jl.addWidget(self.grp_free)
+        self._saved_shape = None
         self.spn_jaadt = QDoubleSpinBox(); self.spn_jaadt.setRange(0, 200000); self.spn_jaadt.setDecimals(0)
         self.spn_jaadt.setSingleStep(500); self.spn_jaadt.setSpecialValueText("AADT not given")
         self.spn_jaadt.setSuffix(" pcu (year 10)")
@@ -644,6 +691,7 @@ class RsdDock(QDockWidget):
         self.tool.deactivated.connect(lambda: self.btn_place.setChecked(False))
 
         self.btn_new.clicked.connect(self.new_project)
+        self.btn_line.clicked.connect(self.new_from_line)
         self.btn_open.clicked.connect(self.open_project)
         self.search.textChanged.connect(self._filter)
         self.palette.currentItemChanged.connect(self._sign_selected)
@@ -684,6 +732,27 @@ class RsdDock(QDockWidget):
                                                                                  MSG_WARNING, 5))
         self.mv_tool.deactivated.connect(lambda: self.btn_jmove.setChecked(False))
         self.btn_jmove.toggled.connect(self._toggle_move_tool)
+        self.sh_tool = ReshapeJunctionTool(iface.mapCanvas(), lambda: self.store)
+        self.sh_tool.hover.connect(self.lbl_jhover.setText)
+        self.sh_tool.placed.connect(self._reshaped)
+        self.sh_tool.failed.connect(
+            lambda m: iface.messageBar().pushMessage("Road Furniture Designer", m, MSG_WARNING, 6))
+        self.sh_tool.picked.connect(self._select_junction)
+        self.sh_tool.deactivated.connect(lambda: self.btn_jshape.setChecked(False))
+        self.btn_jshape.toggled.connect(self._toggle_shape_tool)
+        self.jn_tool.shaped.connect(self._shape_placed)
+        self.sh_tool.ask.connect(self._ask_value)
+        self.sh_tool.added.connect(lambda: self.btn_fadd.setChecked(False))
+        self.btn_fadd.toggled.connect(self._toggle_adding)
+        self.cmb_felem.currentIndexChanged.connect(self._element_changed)
+        self.cmb_farrow.currentIndexChanged.connect(self._element_changed)
+        self.cmb_fdrive.currentIndexChanged.connect(self._drive_changed)
+        self.btn_fsave.clicked.connect(self.save_shape)
+        self.btn_fload.toggled.connect(self._toggle_saved_shape)
+        self.lst_junctions.currentItemChanged.connect(lambda *_: self._show_free())
+        self._element_changed()
+        self.btn_jswap.clicked.connect(self.swap_junction)
+        self.btn_jfit.clicked.connect(self.fit_junction)
         self.btn_jclimb.clicked.connect(self.propose_climbing_lanes)
         self.btn_jobst.clicked.connect(self.check_splays)
         self.tabs.currentChanged.connect(
@@ -1338,7 +1407,7 @@ class RsdDock(QDockWidget):
     # map tools that belong to one tab: leaving the tab switches them off, so a click on the map never
     # places what another tab was set to (a hump from the Calming tab while the Linear tab shows a zebra)
     TOOL_TABS = (("btn_ldraw", "Linear"), ("btn_fplace", "Calming"), ("btn_jplace", "Junctions + bays"),
-                 ("btn_jmove", "Junctions + bays"))
+                 ("btn_jmove", "Junctions + bays"), ("btn_jshape", "Junctions + bays"))
 
     def _leave_tab(self, i):
         here = self.tabs.tabText(i)
@@ -1404,6 +1473,20 @@ class RsdDock(QDockWidget):
         bus = k in J_BAY_KITS
         acc = k == "ACCESS"
         rbt = k == "RBT"
+        self._show_free()
+        if k == "FREE":
+            for lab, w in self._rbt_rows + self._access_rows:
+                lab.setVisible(False); w.setVisible(False)
+            for w in (self.cmb_jrole, self.cmb_jmajor, self.chk_jboth, self.chk_jguides, self.spn_jscale):
+                w.setEnabled(False)
+            for w in (self.chk_jsplays, self.spn_jspeed):
+                w.setEnabled(True)
+            for w in (self.btn_jclimb, self.spn_jaadt, self.spn_jtrucks):
+                w.setVisible(False)
+            self.cmb_jpiece.addItem("Arms you click, then the elements you add", "")
+            self.lbl_jhover.setText("Click the centre on our road, then the direction of each other arm; right-click or "
+                                    "Enter to place. Its handles then set the widths, lengths and corners.")
+            return
         for lab, w in self._rbt_rows:
             lab.setVisible(rbt); w.setVisible(rbt)
         for w in (self.cmb_jrole, self.chk_jguides, self.spn_jscale, self.chk_jsplays, self.spn_jspeed):
@@ -1487,7 +1570,8 @@ class RsdDock(QDockWidget):
         self.cmb_jtype.setToolTip(rem or self._jt["types"][k]["drawing"])
 
     def junction_settings(self):
-        return {"kit": self.cmb_jtype.currentData(), "piece": self.cmb_jpiece.currentData() or "",
+        return {"drive": self.cmb_fdrive.currentData(), "shape": self._saved_shape,
+                "kit": self.cmb_jtype.currentData(), "piece": self.cmb_jpiece.currentData() or "",
                 "scale": self.spn_jscale.value(), "guides": self.chk_jguides.isChecked(),
                 "role": self.cmb_jrole.currentData() or "main",
                 "major": "" if str(self.cmb_jmajor.currentData() or "").startswith("layer:")
@@ -1531,7 +1615,7 @@ class RsdDock(QDockWidget):
     def _junction_role_changed(self, *_):
         minor = self.cmb_jrole.currentData() == "minor"
         self.cmb_jmajor.setEnabled(minor)
-        self.chk_jboth.setEnabled(minor and self.cmb_jtype.currentData() not in J_BAY_KITS + ("ACCESS", "RBT"))
+        self.chk_jboth.setEnabled(minor and self.cmb_jtype.currentData() not in J_BAY_KITS + ("ACCESS", "RBT", "FREE"))
         self.lbl_jhover.setText(
             "Click our road where it meets the main road, then a point along the main road. When the main road "
             "is an alignment, move the mouse to the side of the leg you want (the preview follows) and click; "
@@ -1565,6 +1649,9 @@ class RsdDock(QDockWidget):
             canvas.unsetMapTool(self.mv_tool)
 
     def _refresh_junctions(self):
+        t = getattr(self, "sh_tool", None)
+        if t is not None and t.edit is not None and t.key is None:      # undone, removed or changed elsewhere
+            t.select(t.edit.pl.junction_id)
         cur = self.lst_junctions.currentItem()
         keep = cur.data(Qt.ItemDataRole.UserRole) if cur else None
         self.lst_junctions.clear()
@@ -1603,7 +1690,7 @@ class RsdDock(QDockWidget):
                     self.lst_junctions.setCurrentItem(it)
                 continue
             obst = len((j.get("sight") or {}).get("obstructions") or [])
-            it = QListWidgetItem(f"{j['ch']}  type {j['kit']}  {where}  "
+            it = QListWidgetItem(f"{j['ch']}  {'own shape' if j['kit'] == 'FREE' else 'type ' + j['kit']}  {where}  "
                                  f"{j['crossing_deg']:.0f} deg  x{j['scale']:g}  "
                                  f"(kerb {j['kerb_m']:.0f} m, islands {j['island_m2']:.0f} m2, paint {paint:.1f} m2)"
                                  + (f"  - {obst} obstruction(s) in the splays" if obst else ""))
@@ -1673,6 +1760,187 @@ class RsdDock(QDockWidget):
             self.refresh()
 
     # ------------------------------------------------------------------ properties panel, undo / redo
+    def _selected_junction(self):
+        it = self.lst_junctions.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if self.store and it else None
+
+    def _select_junction(self, junction_id):
+        for i in range(self.lst_junctions.count()):
+            if self.lst_junctions.item(i).data(Qt.ItemDataRole.UserRole) == junction_id:
+                self.lst_junctions.setCurrentRow(i)
+
+    def _toggle_shape_tool(self, on):
+        canvas = self.iface.mapCanvas()
+        if on:
+            if self.store is None:
+                self.btn_jshape.setChecked(False)
+                return
+            self.btn_jplace.setChecked(False); self.btn_jmove.setChecked(False)
+            canvas.setMapTool(self.sh_tool)
+            jid = self._selected_junction()
+            shown = bool(jid) and self.sh_tool.select(jid)
+            self.lbl_jhover.setText("Drag a handle" if shown else "Click a junction to show its handles")
+        elif canvas.mapTool() is self.sh_tool:
+            canvas.unsetMapTool(self.sh_tool)
+
+    def _reshaped(self, text):
+        self.refresh()
+        self.lbl_jhover.setText(text)
+
+    def _after_junction_change(self, junction_id, text, level=MSG_INFO):
+        self.refresh()
+        self._select_junction(junction_id)
+        if self.btn_jshape.isChecked():
+            self.sh_tool.select(junction_id)
+        self.iface.messageBar().pushMessage("Road Furniture Designer", text, level, 8)
+
+    # ---- junctions of the user's own shape
+    def _show_free(self):
+        """The panel is there for a junction of the user's own shape, selected or about to be placed."""
+        jid = self._selected_junction()
+        mine = bool(jid) and any(f["junction_id"] == jid and f["kit"] == "FREE"
+                                 for f in self.store.junctions.layer.getFeatures())
+        self.grp_free.setVisible(mine or self.cmb_jtype.currentData() == "FREE")
+        for b in (self.btn_fadd, self.btn_fsave):
+            b.setEnabled(mine)
+        if mine:
+            P = self.store.junctions.edit_of(jid).shape.P
+            self.cmb_fdrive.blockSignals(True)
+            self.cmb_fdrive.setCurrentIndex(1 if P.get("drive") == "R" else 0)
+            self.cmb_fdrive.blockSignals(False)
+
+    def _shape_placed(self, junction_id):
+        self.btn_fload.setChecked(False)
+        self.refresh()
+        self._select_junction(junction_id)
+        self.btn_jplace.setChecked(False)
+        self.btn_jshape.setChecked(True)
+        self.sh_tool.select(junction_id)
+
+    def _element_changed(self, *_):
+        self.cmb_farrow.setVisible(self.cmb_felem.currentData() == "arrow")
+        if self.btn_fadd.isChecked():
+            self._toggle_adding(True)
+
+    def _toggle_adding(self, on):
+        if not on:
+            if self.sh_tool.adding:
+                self.sh_tool.stop_adding()
+            return
+        jid = self._selected_junction()
+        self.btn_jshape.setChecked(True)
+        if self.sh_tool.edit is None or self.sh_tool.edit.pl.junction_id != jid:
+            self.sh_tool.select(jid)
+        if self.sh_tool.edit is None or self.sh_tool.edit.kit != "FREE":
+            self.btn_fadd.setChecked(False)
+            return
+        kind = self.cmb_felem.currentData()
+        self.sh_tool.start_adding(kind, {"kind": self.cmb_farrow.currentData()} if kind == "arrow" else None)
+        self.iface.mapCanvas().setFocus()
+
+    def _drive_changed(self, *_):
+        from qgis.core import QgsSettings
+        QgsSettings().setValue("RoadFurnitureDesigner/drive", self.cmb_fdrive.currentData())
+        jid = self._selected_junction()
+        e = self.store.junctions.edit_of(jid) if jid else None
+        if e is not None and e.kit == "FREE":
+            self.store.edit_junction(e.with_shape(dict(e.shape.P, drive=self.cmb_fdrive.currentData())), e)
+            self.refresh()
+            if self.btn_jshape.isChecked():
+                self.sh_tool.select(jid)
+
+    def _ask_value(self, key, label, value):
+        v, ok = QInputDialog.getDouble(self, "Own shape", label + "\nValue (m):", value, 0.0, 1000.0, 2)
+        if ok:
+            self.sh_tool.type_value(key, v)
+
+    SHAPE_FILTER = "Junction shape (*.junction.json)"
+
+    def save_shape(self):
+        import json
+        from .rfd.free_junction import to_file
+        e = self.store.junctions.edit_of(self._selected_junction()) if self._selected_junction() else None
+        if e is None or e.kit != "FREE":
+            return
+        p, _ = QFileDialog.getSaveFileName(self, "Save the junction's shape", "my_junction.junction.json",
+                                           self.SHAPE_FILTER)
+        if not p:
+            return
+        try:
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(to_file(e.shape, os.path.basename(p).split(".")[0]), fh, indent=1)
+        except OSError as ex:
+            self._write_failed(ex)
+
+    def _toggle_saved_shape(self, on):
+        if not on:
+            self._saved_shape = None
+            return
+        import json
+        from .rfd.free_junction import from_file
+        p, _ = QFileDialog.getOpenFileName(self, "Use a saved shape", "", self.SHAPE_FILTER)
+        try:
+            if p:
+                with open(p, encoding="utf-8") as fh:
+                    d = json.load(fh)
+                from_file(d, 0.0)
+                self._saved_shape = d
+        except (OSError, ValueError) as ex:
+            self.iface.messageBar().pushMessage("Road Furniture Designer", str(ex), MSG_WARNING, 8)
+        if self._saved_shape is None:
+            self.btn_fload.setChecked(False)
+            return
+        self.cmb_jtype.setCurrentIndex(self.cmb_jtype.findData("FREE"))
+        self.btn_jplace.setChecked(True)
+
+    def swap_junction(self):
+        jid, kit = self._selected_junction(), self.cmb_jtype.currentData()
+        if not jid:
+            self.iface.messageBar().pushMessage("Road Furniture Designer", "Select a junction in the list",
+                                                MSG_WARNING, 6)
+            return
+        try:
+            with _busy():
+                _n, finds, _s = self.store.swap_junction(jid, kit, self.junction_settings()["splay"])
+        except ValueError as ex:
+            self.iface.messageBar().pushMessage("Road Furniture Designer", str(ex), MSG_WARNING, 8)
+            return
+        self._after_junction_change(jid, f"Changed to type {kit}"
+                                    + "".join(f"; {t}" for lvl, t in finds if lvl != "info"))
+
+    def fit_junction(self):
+        jid = self._selected_junction()
+        layers = self._road_line_layers()
+        if not jid or not layers:
+            self.iface.messageBar().pushMessage(
+                "Road Furniture Designer", "Select a junction in the list" if layers else
+                "Add the existing kerbs as a line layer first", MSG_WARNING, 6)
+            return
+        names = [lyr.name() for lyr in layers]
+        name, ok = QInputDialog.getItem(self, "Fit to a plan", "Line layer with the kerbs:", names, 0, False)
+        if ok:
+            self.fit_junction_to(jid, layers[names.index(name)])
+
+    def fit_junction_to(self, jid, layer):
+        """Fit the junction's kerb returns to a line layer."""
+        from .roadline import layer_lines
+        e = self.store.junctions.edit_of(jid)
+        if e is None:
+            self.iface.messageBar().pushMessage("Road Furniture Designer", "Bays and lanes cannot be fitted",
+                                                MSG_WARNING, 6)
+            return
+        lines = [p for _n, p in layer_lines(layer, self.store.junctions.layer.crs(), around=(*e.F.p0, 80.0))]
+        with _busy():
+            found = self.store.fit_junction(jid, lines)
+        if not found:
+            self._after_junction_change(jid, "No kerb line close enough to fit; a corner with an island keeps its "
+                                             "turning roadway", MSG_WARNING)
+            return
+        side = {"left_turn": "left-turn corner", "other": "other corner"}
+        side.update((c, f"corner {i}") for i, c in enumerate([k for k in found if k not in side], 1))
+        self._after_junction_change(jid, "Kerb returns fitted: " + "; ".join(
+            f"{side[c]} {'R' if e.kit == 'FREE' else 'R2'} {r:.1f} m, {miss:.2f} m from the line on average" for c, (r, miss) in found.items()))
+
     def _fill_junction_properties(self):
         self.tbl_jprops.setRowCount(0)
         it = self.lst_junctions.currentItem()
@@ -2053,6 +2321,42 @@ class RsdDock(QDockWidget):
         self.set_store(st)
         self.iface.mapCanvas().setExtent(st.alignment_layer.extent().buffered(50))
         self.iface.mapCanvas().refresh()
+
+    def new_from_line(self):
+        """A project from a road line of a QGIS layer, without a LandXML."""
+        from .roadline import RoadLineDialog
+        layers = self._road_line_layers()
+        if not layers:
+            self.iface.messageBar().pushMessage("Road Furniture Designer", "Add or draw the road as a line layer first",
+                                                MSG_WARNING, 8)
+            return
+        active = self.iface.activeLayer()
+        dlg = RoadLineDialog(layers, active if active in layers else None, self)
+        if not dlg.exec():
+            return
+        gp, _ = QFileDialog.getSaveFileName(self, "Save Road Furniture Designer project", "road_furniture.gpkg",
+                                            "GeoPackage (*.gpkg)")
+        if gp:
+            self.create_from_line(gp if gp.lower().endswith(".gpkg") else gp + ".gpkg", *dlg.choice())
+
+    def create_from_line(self, gpkg, layer, section, side_roads):
+        """layer: the line layer (its selected lines, else the longest, are our road); section, side_roads: keys of
+        the standard sections."""
+        from .roadline import project_from_line
+        try:
+            with _busy():
+                st = project_from_line(gpkg, layer, section, side_roads)
+        except Exception as ex:
+            QMessageBox.critical(self, "Road Furniture Designer", str(ex))
+            return None
+        self.set_store(st)
+        self.iface.mapCanvas().setExtent(st.alignment_layer.extent().buffered(50))
+        self.iface.mapCanvas().refresh()
+        n = len(st.junctions.others())
+        self.iface.messageBar().pushMessage(
+            "Road Furniture Designer", f"Road of {st.al.length:.0f} m from the line, with {n} side road(s) to snap to. It "
+            "has no profile or design speed: check the speed used for the sight triangles.", MSG_INFO, 10)
+        return st
 
     def open_project(self):
         gp, _ = QFileDialog.getOpenFileName(self, "Open Road Furniture Designer project", "", "GeoPackage (*.gpkg)")

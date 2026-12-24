@@ -161,6 +161,14 @@ The dock's summary lists what was found after opening a project, and shows in re
 <p><b>Feature lines for Civil 3D (LandXML)…</b> (Outputs tab) writes the road edges, and the widened edges of bus and truck bays, climbing lanes and junction widenings, as 3D feature lines: a LandXML 1.2 file with one <code>PlanFeature</code> per line, in site <code>RFD</code>, with the source file's units and coordinate system. In Civil 3D, <b>Insert → LandXML</b> creates them as feature lines, ready to use as corridor width and elevation targets. Levels come from the design profile plus the section: the corridor's coded points where the LandXML has a corridor (superelevation included), or the typical section's: the crossfall, superelevated on curves as the LandXML's superelevation gives it (rotation about the centreline; the outer side through level to the full rate over the runout and runoff), and the verge fall. Where the LandXML has no superelevation the levels stay at the normal crossfall, which the file says. Beyond the pavement edge, a widening carries the last crossfall on. They are written as Civil 3D writes its own feature lines: PIs only where the plan needs them (a true arc wherever an edge runs parallel to an alignment arc, in Civil 3D's three-point form, and straight segments thinned to 20 mm elsewhere), and the levels between them as elevation points, thinned to 5 mm against the grade; Civil 3D handles elevation points far more lightly than PIs. A line longer than 5 km is written in pieces (<code>RFD ETW L-1</code>, <code>RFD ETW L-2</code> …). On a 36 km road that is about 530 PIs per edge, against 7,245 in the first version of the export. Exported from a Civil 3D corridor, the edges agree with the corridor feature lines Civil 3D itself exports to within about 1 cm in plan and level. They are a first set of targets to refine, not a finished design.</p>
 <figure class="dock"><img src="figures/fig_dock_section.png"><figcaption><b>Figure 2.</b> The Section tab with an R5 rural section, a village section with walkways from CH 2+600 to 3+350, and a rural section with 2 m shoulders beyond it.</figcaption></figure>
 
+<h3 id="fromline">A project from a line, without a LandXML</h3>
+<ol class="steps">
+  <li>Draw or trace the road in a line layer, or use one you have (a survey, a DXF, OpenStreetMap). Select the road's line, or its pieces if it is cut up; with nothing selected, the longest line is taken.</li>
+  <li>Press <b>From a line</b>, choose the layer and the standard sections of our road and of the side roads, and save the project.</li>
+</ol>
+<p>Other lines of the layer within 60 m of our road become side roads that junctions snap to. Bends are rounded with arcs that stay within 0.25 m of the line, so a curve traced every 10 m or so comes back with about its true radius. The lines are written as a LandXML beside the project. A layer in degrees or in web map coordinates is worked in its UTM zone.</p>
+<p>A line has no levels, design speed or superelevation. Curve and grade proposals then rest on assumed values, so treat them with care, and type the <b>Main road speed</b> for the visibility splays. Change the widths on the <b>Section</b> tab.</p>
+
 <h2 id="place"><span class="sec">6</span>Placing signs</h2>
 <figure class="dock"><img src="figures/fig_dock_signs.png"><figcaption><b>Figure 3.</b> The Signs tab: catalogue palette, size, facing, offset rule and legend for placing, then every face placed, in chainage order with its clearance from the road edge.</figcaption></figure>
 <ol class="steps">
@@ -330,6 +338,53 @@ The dock's summary lists what was found after opening a project, and shows in re
 <p><b>Guide lines</b> (on by default) are construction lines for sketching and fitting: the main-road edge, the minor road's centreline and edges, the kerb returns (three-centred curves R1 : R2 : R3 = 2 : 1 : 3 as in RDM 1.3 Figure 9.25, R2 half the kit's return radius within 8-12 m) and the Rc turning arcs, tangent to the main-road centreline through the splitter nose (Rc 15 m, as recommended on RDM/1/3/2/01). They carry no quantities and sit on their own layer category and DXF layer, so you can switch them off.</p>
 <figure><img src="figures/fig_map_junction.png"><figcaption><b>Figure 12.</b> A type A-1 kit at CH 2+300 on the demonstration road, the minor road leaving at 80°: ghost island tail, splitter and corner islands, GIVE WAY markings, the LM24 line, AM06 and AM03 arrows, the main road widened on both sides around the ghost island, the bellmouth behind the corner island, and the guide lines (dashed) for the kerb returns and the Rc arcs.</figcaption></figure>
 <p>The pieces are kept in the layer <code>rsd_junctions</code>, one feature per piece and marking code, with the rule <code>junction:&lt;id&gt;</code>. Editing <code>sta</code>, <code>bearing_deg</code>, <code>scale</code> or <code>edge_m</code> in the attribute table rebuilds the piece from its template. The list on the tab shows each junction's chainage, type, side, crossing angle and quantities; double-click to zoom, or remove a junction with all its pieces. The templates are open data in <code>rfd/data/junction_templates.json</code>.</p>
+
+<h3 id="reshape">Reshaping with handles</h3>
+<p>Press <b>Reshape</b> and click a junction, or select it in the list first. Its handles appear as small squares; the text under the buttons says what the one under the mouse does and its value. Drag one and the pieces are redrawn as you go. Letting go writes the change, and <b>Undo</b> takes it back.</p>
+<table>
+  <thead><tr><th>Handle</th><th>Changes</th></tr></thead>
+  <tbody>
+    <tr><td>Junction point</td><td>Slides the whole junction along the road, with its warning signs.</td></tr>
+    <tr><td>Side road</td><td>Turns it; the crossing angle is shown.</td></tr>
+    <tr><td>Kerb returns</td><td>The middle radius R2 of each corner, separately, from 3 to 40 m. The table's defaults stay within RDM 1.3's 8 to 12 m.</td></tr>
+    <tr><td>Side road's edge</td><td>Its width.</td></tr>
+    <tr><td>Splitter island</td><td>Its distance from the main road and the end of its hatching; the centre line and the flare go with it.</td></tr>
+    <tr><td>Tapers (A-1, B-Mod)</td><td>The right-turn lane, the island beyond the junction, and the taper at each end.</td></tr>
+    <tr><td>Roundabout</td><td>Its centre along the road, the inscribed circle, the central island, and the arms you clicked.</td></tr>
+  </tbody>
+</table>
+<p><b>Swap type</b> puts the type chosen above in place of the selected junction, on the same roads: a T-junction becomes a roundabout with the side road as an arm, and back. Dimensions you changed go back to the new type's drawing. <b>Fit to plan</b> gives the kerb returns the radii of the kerbs in a line layer and reports the average distance left between the two. A corner with an island is not fitted, because the turning roadway behind the island sets its return.</p>
+<figure><img src="figures/fig_junction_handles.png"><figcaption><b>Handles.</b> A type C junction on a road drawn as a line in QGIS, with its handles.</figcaption></figure>
+
+<h3 id="ownshape">Junctions of your own shape</h3>
+<p>The standard types are a starting point. For any other layout, or where another country's practice applies, choose <b>FREE Own shape</b>.</p>
+<ol class="steps">
+  <li>Press <b>Place on map</b> and click the centre on our road. Our road gives its own arms, and so does any other alignment passing within 20 m.</li>
+  <li>Click the direction of each other arm, as many as there are. Right-click or press Enter to place.</li>
+  <li>The handles appear. Drag an arm's end to turn or stretch it, its edges to set the entry and exit widths, and each corner to set its radius. <b>Double-click</b> a handle to type the value.</li>
+  <li>Pick an element under <b>Own shape</b>, press <b>Add on map</b> and click where it goes. An arm or an element is removed with <b>Delete</b> over one of its handles.</li>
+</ol>
+<table>
+  <thead><tr><th>Element</th><th>What you get</th></tr></thead>
+  <tbody>
+    <tr><td>Arm</td><td>Another road, with its own widths, length and corners.</td></tr>
+    <tr><td>Splitter or painted island</td><td>Kerbed or hatched, on the arm you click; handles for its ends and width.</td></tr>
+    <tr><td>Round island</td><td>Anywhere: a central island makes a small roundabout.</td></tr>
+    <tr><td>Island of any shape, edge line</td><td>Click the points, then right-click. Every point is a handle.</td></tr>
+    <tr><td>Give way line, stop line</td><td>Across the entry side, from the centre or an island to the edge.</td></tr>
+    <tr><td>Pedestrian crossing</td><td>Across the whole arm, with a gap through a raised island.</td></tr>
+    <tr><td>Centre line, lane line, arrow</td><td>Seven arrows; each points with the traffic of the side it is on.</td></tr>
+    <tr><td>Turning lane</td><td>Widens the entry side by 3 m, with handles for its width, length and taper.</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><b>Traffic side.</b> Keeps left or keeps right; the entry sides, lines and arrows change over with it. Your choice is remembered.</li>
+  <li><b>Your own edges.</b> Set <code>outline</code> to 0 in the properties to drop the edges RFD draws, and draw them with <b>Kerb or edge line</b>.</li>
+  <li><b>Saved shapes.</b> <b>Save shape</b> writes a file; <b>Use a saved shape</b> places it at another junction, its first arm along the direction you click.</li>
+  <li><b>From a standard type.</b> Select a placed junction, choose FREE and press <b>Swap type</b>: it opens up as a shape with its roads, widths, radii, splitter island and give way line.</li>
+</ul>
+<div class="warn"><b>Yours to check</b>An own shape is not checked against any manual's junction layouts, and no signs are proposed with it. The lines, arrows and crossings are drawn to RDM 6.1's sizes and named by its codes. The visibility splays use the design criteria chosen, and look from the first side road. Check turning vehicles, for example with the Vehicle Swept Path Analysis plugin.</div>
+<figure><img src="figures/fig_junction_own_shape.png"><figcaption><b>Own shape.</b> Five arms, a turning lane, splitter islands, crossings, give way lines and arrows, with the panel that adds them.</figcaption></figure>
 
 <h3>Where our road joins another road</h3>
 <p>Often the road being designed is the minor road: it ends at, or crosses, an existing or another design road. Set <b>Junction</b> to <b>Our road joins another road</b> and choose the <b>Main road</b>: another alignment in the same LandXML, or <b>Click its direction</b> where the main road is not in the export.</p>

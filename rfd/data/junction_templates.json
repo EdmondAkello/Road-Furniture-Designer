@@ -62,6 +62,11 @@
    "name": "Truck escape ramp",
    "drawing": "RDM 1.3 12.7, Figure 12.12",
    "remark": "Tangential to the carriageway on a tangent, before a singular point, after a 130 m vertical drop; 3.6-12 m wide; arrester bed length from Equation 12.1 and Table 12.7; bed up to 1.0 m deep tapered from 75 mm over the first 30-60 m; end mound 0.6-1.5 m, 1:1.5 slopes; signs E1, I33, I32 (RDM 1.3 12.7, RDM 6.2 6.7). Horizontal layout only: finish the ramp profile in Civil 3D."
+  },
+  "FREE": {
+   "name": "Own shape",
+   "drawing": "The user's own",
+   "remark": "Any number of arms in any direction, each with its widths, length and corner radius, and the islands, lines, crossings and arrows you add. Not taken from a standard drawing."
   }
  },
  "codes": {
@@ -254,6 +259,35 @@
    "name": "End mound ('last chance' device, 0.6-1.5 m, 1:1.5)",
    "width": 0.0,
    "colour": "grey"
+  },
+  "JEDGE": {
+   "name": "Edge of the junction (kerb or pavement edge)",
+   "width": 0.0,
+   "colour": "grey"
+  },
+  "AM01": {
+   "name": "Straight arrow",
+   "width": 0.0,
+   "colour": "white",
+   "fill": true
+  },
+  "AM02": {
+   "name": "Left arrow",
+   "width": 0.0,
+   "colour": "white",
+   "fill": true
+  },
+  "AM04": {
+   "name": "Straight and left arrow",
+   "width": 0.0,
+   "colour": "white",
+   "fill": true
+  },
+  "AM05": {
+   "name": "Straight and right arrow",
+   "width": 0.0,
+   "colour": "white",
+   "fill": true
   }
  },
  "pieces": {
@@ -533,7 +567,8 @@
     "B",
     "B-Mod",
     "C",
-    "ACCESS"
+    "ACCESS",
+    "FREE"
    ],
    "frame": "road",
    "kind": "splay",
@@ -721,6 +756,21 @@
     "bed_depth": 1.0
    },
    "remark": "Departs tangentially on the downhill traffic's left at a small angle (4 deg here); the road edge widens to the ramp over a 50 m taper; where the road bends towards it the ramp turns further away (up to 12 deg) and otherwise stops short, 10 m clear of the shoulder; 30 m of paved entry, then the arrester bed and a 'last chance' mound at the end. Bed length from Equation 12.1 for the runaway speed."
+  },
+  "free_junction": {
+   "name": "Junction of your own shape",
+   "types": [
+    "FREE"
+   ],
+   "frame": "road",
+   "kind": "junction",
+   "params": {
+    "drive": "L",
+    "outline": true,
+    "arms": [],
+    "elements": []
+   },
+   "remark": "Arms and elements as drawn (rfd/free_junction.py)."
   }
  },
  "kits": {
@@ -1050,6 +1100,14 @@
   "RAMP": [
    {
     "piece": "escape_ramp"
+   }
+  ],
+  "FREE": [
+   {
+    "piece": "free_junction"
+   },
+   {
+    "piece": "splays"
    }
   ]
  }

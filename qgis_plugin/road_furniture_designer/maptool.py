@@ -1,6 +1,8 @@
 """Map tool: hover shows chainage/offset live; left-click places the selected sign."""
 from __future__ import annotations
 
+import math
+
 from qgis.PyQt.QtCore import Qt, pyqtSignal
 from qgis.PyQt.QtGui import QColor
 from qgis.core import (QgsCoordinateTransform, QgsGeometry, QgsPointXY, QgsProject)
@@ -352,6 +354,8 @@ class PlaceJunctionTool(QgsMapToolEmitPoint):
     placed = pyqtSignal(str)
     failed = pyqtSignal(str)
 
+    shaped = pyqtSignal(str)                            # a junction of any shape was placed: show its handles
+
     def __init__(self, canvas, store_getter, settings_getter):
         super().__init__(canvas)
         self.canvas = canvas
@@ -382,7 +386,7 @@ class PlaceJunctionTool(QgsMapToolEmitPoint):
             return None
         sta = so.station
         s = self._settings()
-        if s.get("role") == "minor" and s.get("kit") not in J_BAY_KITS + ("ACCESS", "RBT"):
+        if s.get("role") == "minor" and s.get("kit") not in J_BAY_KITS + ("ACCESS", "RBT", "FREE"):
             # our road joining another road usually ends there: near an end, snap to it (as place_minor does)
             from .rfd.junctions import END_SNAP
             if sta - st.al.sta_start < END_SNAP:
@@ -427,6 +431,46 @@ class PlaceJunctionTool(QgsMapToolEmitPoint):
         arms = RB.auto_arms(st.al, x, y, icd / 2, others=st.junctions.others())
         return [{"bearing_deg": round(math.degrees(a["bearing"]), 2), "src": a["src"], "half": round(a["half"], 2)}
                 for a in arms if a["src"] != "ours"]
+
+    def _free(self, extra=None):
+        """(placement, parameters) of the junction of any shape being placed."""
+        from .rfd import junctions as J
+        st, s = self._store(), self._settings()
+        x, y, _ = st.al.point_at(self.p0[0])
+        arms = [math.radians(a["bearing_deg"]) for a in self._rb_arms] + ([math.radians(extra)] if extra is not None else [])
+        saved = s.get("shape")
+        pl, P = J.place_free(st.al, x, y, arms, s.get("drive") or "L", others=st.junctions.others())
+        if saved:                                       # a saved shape, its first arm along the last click
+            from .rfd.free_junction import from_file
+            heading = arms[-1] if arms else st.al.point_at(self.p0[0])[2]
+            P = from_file(saved, heading)
+            pl.bearing = J.free_bearing(st.al, pl.station, P["arms"])
+        return pl, P
+
+    def _free_bearing(self, lp):
+        """The clicked arm's direction, along another alignment where one passes near the mouse."""
+        from .rfd.junctions import snap_bearing
+        st = self._store()
+        b, d = self._rb_bearing(lp)
+        x, y, _ = st.al.point_at(self.p0[0])
+        near = snap_bearing(x, y, lp.x(), lp.y(), st.junctions.others())
+        return (math.degrees(near) if near is not None else b), d
+
+    def place_free(self):
+        st = self._store()
+        if self.p0 is None:
+            return None
+        try:
+            pl, P = self._free()
+            st.add_junction(pl, "FREE", "", False, P, self._settings().get("splays", True),
+                            self._settings().get("splay"))
+        except ValueError as ex:
+            self.failed.emit(str(ex))
+            return None
+        self.cancel()
+        self.placed.emit(f"Junction with {len(P['arms'])} arms placed: drag its handles, or add elements")
+        self.shaped.emit(pl.junction_id)
+        return pl.junction_id
 
     def place_roundabout(self):
         st = self._store()
@@ -538,6 +582,22 @@ class PlaceJunctionTool(QgsMapToolEmitPoint):
         self.mark.reset(GEOM_POINT)
         self.band.reset(GEOM_LINE)
         from .rfd import junctions as J
+        if self.p0 is not None and self._settings().get("kit") == "FREE":
+            from .rfd.free_junction import build
+            b, d = self._free_bearing(lp)
+            try:
+                pl, P = self._free(b if d > 10.0 else None)
+                parts, _q = build(st.al.point_at(pl.station)[:2], P, st.al)
+            except ValueError as ex:
+                self.hover.emit(str(ex))
+                return
+            xf = self._xf(False)
+            self.band.setToGeometry(QgsGeometry.fromMultiPolylineXY(
+                [[xf.transform(QgsPointXY(x, y)) for x, y in p + ([p[0]] if closed else [])]
+                 for _c, p, closed in parts]), None)
+            self.hover.emit(f"{len(P['arms'])} arms - click to add the one at the mouse, right-click or Enter to "
+                            "place without it")
+            return
         from .rfd.alignment import format_station
         if self.p0 is None:
             sn = self._snap(lp)
@@ -587,9 +647,11 @@ class PlaceJunctionTool(QgsMapToolEmitPoint):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:
             self.cancel()
-        elif e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.p0 is not None \
-                and self._settings().get("kit") == "RBT":
-            self.place_roundabout()
+        elif e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.p0 is not None:
+            if self._settings().get("kit") == "RBT":
+                self.place_roundabout()
+            elif self._settings().get("kit") == "FREE":
+                self.place_free()
 
     def cancel(self):
         self.p0 = None
@@ -604,6 +666,8 @@ class PlaceJunctionTool(QgsMapToolEmitPoint):
         if e.button() == Qt.MouseButton.RightButton:
             if self.p0 is not None and self._settings().get("kit") == "RBT":
                 self.place_roundabout()
+            elif self.p0 is not None and self._settings().get("kit") == "FREE":
+                self.place_free()
             elif self.p0 is not None:
                 self.cancel()
             else:
@@ -628,6 +692,9 @@ class PlaceJunctionTool(QgsMapToolEmitPoint):
                                  + (f" and {len(self._rb_arms)} on other alignments" if self._rb_arms else "")
                                  + " - click any other arm, then right-click or Enter to place")
                 return None
+            if s.get("kit") == "FREE":
+                self.placed.emit("Centre set: click the direction of each other arm, then right-click or Enter")
+                return None
             nxt = ("now click where the bay ends" if s.get("kit") in ("BUS", "TRUCK", "BCA")
                    else "now click where the full-width lane ends" if s.get("kit") in ("CLIMB", "DESC")
                    else "now click a point further along: the ramp runs that far" if s.get("kit") == "RAMP"
@@ -638,8 +705,8 @@ class PlaceJunctionTool(QgsMapToolEmitPoint):
                    else "now click a point up the minor road")
             self.placed.emit(f"Junction point Ch {format_station(st.al.display_station(sn[0]), 1)} - {nxt}")
             return None
-        if s.get("kit") == "RBT":                       # another arm
-            b, d = self._rb_bearing(lp)
+        if s.get("kit") in ("RBT", "FREE"):             # another arm
+            b, d = self._rb_bearing(lp) if s.get("kit") == "RBT" else self._free_bearing(lp)
             if d <= 10.0:
                 self.failed.emit("Click further from the centre to give an arm's direction")
                 return None
@@ -670,6 +737,298 @@ class PlaceJunctionTool(QgsMapToolEmitPoint):
     def deactivate(self):
         self.cancel()
         self.mark.reset(GEOM_POINT)
+        super().deactivate()
+
+
+class ReshapeJunctionTool(QgsMapToolEmitPoint):
+    """Drag a junction's handles: its point on the main road, the minor road's direction, each kerb return, the
+    splitter island, the tapers, or a roundabout's circles and arms. Click a junction to show its handles. The
+    pieces are redrawn from their templates while dragging and written once, on release."""
+    hover = pyqtSignal(str)
+    placed = pyqtSignal(str)
+    failed = pyqtSignal(str)
+    picked = pyqtSignal(str)
+    ask = pyqtSignal(str, str, float)                   # a handle double-clicked: key, label, value
+    added = pyqtSignal()                                # an element was added (or adding was given up)
+    GRAB = 12                                           # pixels
+
+    def __init__(self, canvas, store_getter):
+        super().__init__(canvas)
+        self.canvas = canvas
+        self._store = store_getter
+        self.edit = self.new = None                     # as stored; as dragged
+        self.key = None
+        self.adding = None                              # (kind, options) of the element the next click adds
+        self.drawn = []                                 # points clicked so far of a drawn element
+        self.mouse = None                               # where it is, in layer coordinates
+        self.points = QgsRubberBand(canvas, GEOM_POINT)
+        self.points.setColor(QColor(255, 255, 255, 255))
+        self.points.setStrokeColor(QColor(200, 60, 160, 255))
+        self.points.setIcon(QgsRubberBand.IconType.ICON_FULL_BOX)
+        self.points.setIconSize(9)
+        self.points.setWidth(2)
+        self.band = QgsRubberBand(canvas, GEOM_LINE)
+        self.band.setColor(QColor(200, 60, 160, 220))
+        self.band.setWidth(2)
+
+    def _xf(self, to_layer=True):
+        st = self._store()
+        a, b = self.canvas.mapSettings().destinationCrs(), st.junctions.layer.crs()
+        return QgsCoordinateTransform(a, b, QgsProject.instance()) if to_layer else \
+            QgsCoordinateTransform(b, a, QgsProject.instance())
+
+    def select(self, junction_id):
+        """Show a junction's handles. False where it has none (bays, lanes)."""
+        st = self._store()
+        self.edit = st.junctions.edit_of(junction_id) if st and junction_id else None
+        self.new = self.key = None
+        self.band.reset(GEOM_LINE)
+        self._draw_handles()
+        return self.edit is not None
+
+    def _draw_handles(self, edit=None):
+        self.points.reset(GEOM_POINT)
+        e = edit or self.edit
+        if e is None:
+            return
+        xf = self._xf(False)
+        hs = e.handles()
+        for i, h in enumerate(hs):
+            self.points.addPoint(xf.transform(QgsPointXY(h.x, h.y)), i == len(hs) - 1)
+
+    def handle_at(self, lp):
+        """The handle within reach of a point in layer coordinates."""
+        if self.edit is None:
+            return None
+        xf, m2p = self._xf(False), self.canvas.getCoordinateTransform()
+        p = m2p.transform(xf.transform(lp))
+        best = None
+        for h in self.edit.handles():
+            q = m2p.transform(xf.transform(QgsPointXY(h.x, h.y)))
+            d = ((q.x() - p.x()) ** 2 + (q.y() - p.y()) ** 2) ** 0.5
+            if d <= self.GRAB and (best is None or d < best[0]):
+                best = (d, h)
+        return best[1] if best else None
+
+    def snapped(self, e):
+        """The event's point in layer coordinates, on the project's snapping where it is on."""
+        m = self.canvas.snappingUtils().snapToMap(e.mapPoint()) if self.canvas.snappingUtils() else None
+        return self._xf().transform(m.point() if m is not None and m.isValid() else e.mapPoint())
+
+    # ---- junctions of any shape: adding, removing and typing
+    def start_adding(self, kind, options=None):
+        """The next click adds an element ("arm" too); a drawn one takes points until a right-click."""
+        self.adding, self.drawn = (kind, options or {}), []
+        self.band.reset(GEOM_LINE)
+        from .rfd.free_junction import ELEMENTS
+        how = "" if kind == "arm" else ELEMENTS[kind][1]
+        self.hover.emit("Click the arm's direction" if kind == "arm" else
+                        "Click its points, then right-click" if how in ("polygon", "line") else
+                        "Click where it goes")
+
+    def stop_adding(self):
+        on, self.adding, self.drawn = self.adding, None, []
+        self.band.reset(GEOM_LINE)
+        if on:
+            self.added.emit()
+
+    def add_at(self, lp):
+        from .rfd import free_junction as FJ
+        kind, options = self.adding
+        s = self.edit.shape
+        if kind != "arm" and FJ.ELEMENTS[kind][1] in ("polygon", "line"):
+            self.drawn.append((lp.x(), lp.y()))
+            return
+        if kind == "arm":
+            import json
+            P = json.loads(json.dumps(s.P))
+            b = math.atan2(lp.y() - s.c[1], lp.x() - s.c[0])
+            P["arms"].append(dict(FJ.make_arm(P["arms"], b),
+                                  length=round(max(math.hypot(lp.x() - s.c[0], lp.y() - s.c[1]), 15.0), 1)))
+        else:
+            P = FJ.add_element(s, kind, lp.x(), lp.y(), options)
+        self._commit(self.edit.with_shape(P), "Added")
+        self.stop_adding()
+
+    def finish_drawing(self):
+        from .rfd.free_junction import add_drawn
+        try:
+            new = self.edit.with_shape(add_drawn(self.edit.shape, self.adding[0], self.drawn))
+        except ValueError as ex:
+            self.failed.emit(str(ex))
+            return
+        self._commit(new, "Added")
+        self.stop_adding()
+
+    def remove_at(self, lp):
+        """Delete the arm or element whose handle is at a point."""
+        h = self.handle_at(lp)
+        if h is None or self.edit.kit != "FREE" or h.key == "move":
+            return False
+        from .rfd.free_junction import remove
+        P = remove(self.edit.shape.P, h.key)
+        if not P["arms"]:
+            self.failed.emit("The last arm stays: remove the junction instead")
+            return False
+        return self._commit(self.edit.with_shape(P), "Removed")
+
+    def type_value(self, key, value):
+        try:
+            return self._commit(self.edit.set_value(key, value), "Changed")
+        except ValueError as ex:
+            self.failed.emit(str(ex))
+            return False
+
+    def _commit(self, new, text):
+        old = self.edit
+        try:
+            self._store().edit_junction(new, old)
+        except ValueError as ex:
+            self.failed.emit(str(ex))
+            return False
+        self.select(new.pl.junction_id)
+        self.placed.emit(text)
+        return True
+
+    def canvasDoubleClickEvent(self, e):
+        if self.edit is None or self.adding:
+            return
+        h = self.handle_at(self._xf().transform(e.mapPoint()))
+        if h is not None and h.value is not None:
+            self.key = self.new = None
+            self.ask.emit(h.key, h.label, float(h.value))
+
+    def canvasPressEvent(self, e):
+        if self._store() is None or e.button() != Qt.MouseButton.LeftButton:
+            return
+        if self.adding and self.edit is not None:
+            try:
+                self.add_at(self.snapped(e))
+            except ValueError as ex:
+                self.failed.emit(str(ex))
+            return
+        lp = self._xf().transform(e.mapPoint())
+        h = self.handle_at(lp)
+        if h is not None:
+            self.key = h.key
+            return
+        st = self._store()
+        tol = max(5.0, self.GRAB * self.canvas.mapUnitsPerPixel()) if not \
+            self.canvas.mapSettings().destinationCrs().isGeographic() else 5.0
+        hit = st.junctions.piece_at(lp.x(), lp.y(), tol, ("SPLAY-A", "SPLAY-S", "SPLAY-M"))
+        if hit is None:
+            self.select(None)
+            self.hover.emit("Click a junction to show its handles")
+        elif self.select(hit[1]):
+            self.picked.emit(hit[1])
+            self.hover.emit("Drag a handle")
+        else:
+            self.failed.emit("Bays and lanes have no handles here: use 'Move a piece' on their ends")
+
+    def canvasMoveEvent(self, e):
+        if self._store() is None or self.edit is None:
+            return
+        lp = self._xf().transform(e.mapPoint())
+        self.mouse = lp
+        if self.adding:
+            self._preview_adding(self.snapped(e))
+            return
+        if self.key is not None:
+            lp = self.snapped(e) if self.edit.kit == "FREE" else lp
+        if self.key is None:
+            h = self.handle_at(lp)
+            self.setCursor(Qt.CursorShape.OpenHandCursor if h else Qt.CursorShape.ArrowCursor)
+            if h:
+                self.hover.emit(h.label)
+            return
+        self.drag(lp)
+
+    def _preview_adding(self, lp):
+        from .rfd import free_junction as FJ
+        kind, options = self.adding
+        s, xf = self.edit.shape, self._xf(False)
+        if kind == "arm":
+            lines = [[s.c, (lp.x(), lp.y())]]
+        elif FJ.ELEMENTS[kind][1] in ("polygon", "line"):
+            lines = [self.drawn + [(lp.x(), lp.y())]]
+        else:
+            try:
+                P = FJ.add_element(s, kind, lp.x(), lp.y(), options)
+            except ValueError as ex:
+                self.hover.emit(str(ex))
+                return
+            t = FJ.Shape(s.c, P, self.edit.al)
+            lines = [p + ([p[0]] if closed else []) for _c, p, closed in t.parts(P["elements"][-1])] \
+                if kind != "turn_lane" else t.outline()
+        self.band.setToGeometry(QgsGeometry.fromMultiPolylineXY(
+            [[xf.transform(QgsPointXY(x, y)) for x, y in ln] for ln in lines if len(ln) > 1]), None)
+
+    def drag(self, lp):
+        """Preview the dragged handle at a point in layer coordinates."""
+        try:
+            new = self.edit.drag(self.key, lp.x(), lp.y())
+            pcs = new.build(new.changed(self.edit))
+        except ValueError as ex:
+            self.hover.emit(str(ex))
+            return
+        self.new = new
+        xf = self._xf(False)
+        self.band.setToGeometry(QgsGeometry.fromMultiPolylineXY(
+            [[xf.transform(QgsPointXY(x, y)) for x, y in p.pts + ([p.pts[0]] if p.closed else [])]
+             for pc in pcs for p in pc.parts]), None)
+        self._draw_handles(new)
+        self.hover.emit(next((h.label for h in new.handles() if h.key == self.key), ""))
+
+    def canvasReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.RightButton:
+            if self.adding:
+                self.finish_drawing() if self.drawn else self.stop_adding()
+            elif self.edit is None:
+                self.canvas.unsetMapTool(self)
+            else:
+                self.select(None)
+            return
+        if e.button() == Qt.MouseButton.LeftButton and self.key is not None:
+            self.drop()
+
+    def drop(self):
+        old, new, key = self.edit, self.new, self.key
+        self.key = self.new = None
+        self.band.reset(GEOM_LINE)
+        if new is None or not new.changed(old):
+            self._draw_handles()
+            return 0
+        text = next((h.label for h in new.handles() if h.key == key), "")
+        try:
+            n = self._store().edit_junction(new, old)
+        except ValueError as ex:
+            self.failed.emit(str(ex))
+            self._draw_handles()
+            return 0
+        self.select(new.pl.junction_id)
+        self.placed.emit(f"{text}. {n} piece(s) redrawn")
+        return n
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            if self.adding and self.drawn:
+                self.drawn.pop()
+            elif self.edit is not None and self.key is None and self.mouse is not None:
+                self.remove_at(self.mouse)
+            e.accept()                                  # QGIS would otherwise delete the layer's selection
+        elif e.key() == Qt.Key.Key_Escape:
+            if self.adding:
+                self.stop_adding()
+            elif self.key is not None:                  # give the drag up
+                self.key = self.new = None
+                self.band.reset(GEOM_LINE)
+                self._draw_handles()
+            else:
+                self.select(None)
+
+    def deactivate(self):
+        self.stop_adding()
+        self.select(None)
         super().deactivate()
 
 
