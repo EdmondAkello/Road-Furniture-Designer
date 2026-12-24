@@ -600,8 +600,9 @@ class RsdDock(QDockWidget):
         gf.addLayout(fr); gf.addWidget(self.cmb_farrow)
         self.cmb_fdrive = QComboBox()
         self.cmb_fdrive.addItem("Traffic keeps left", "L"); self.cmb_fdrive.addItem("Traffic keeps right", "R")
-        from qgis.core import QgsSettings
-        self.cmb_fdrive.setCurrentIndex(1 if QgsSettings().value("RoadFurnitureDesigner/drive", "L") == "R" else 0)
+        self.cmb_fdrive.setToolTip("For the lines, arrows and turning lanes of junctions of your own shape in this "
+                                   "project. Signs, standard junctions and roundabouts always follow the RDM: "
+                                   "traffic keeps left.")
         self.btn_fsave = QPushButton("Save shape…"); self.btn_fload = QPushButton("Use a saved shape…")
         self.btn_fload.setCheckable(True)
         self.btn_fload.setToolTip("Place a shape saved from another junction: click the centre, then the direction of "
@@ -1151,6 +1152,7 @@ class RsdDock(QDockWidget):
         self._fill_ground_choices()
         self._fill_junction_majors()
         self._fill_obstruction_layers()
+        self._show_free()                               # the project's own traffic side
         crit = store.meta.get("criteria")
         if crit:
             i = self.cmb_crit.findData(crit)
@@ -1803,11 +1805,11 @@ class RsdDock(QDockWidget):
         self.grp_free.setVisible(mine or self.cmb_jtype.currentData() == "FREE")
         for b in (self.btn_fadd, self.btn_fsave):
             b.setEnabled(mine)
-        if mine:
-            P = self.store.junctions.edit_of(jid).shape.P
-            self.cmb_fdrive.blockSignals(True)
-            self.cmb_fdrive.setCurrentIndex(1 if P.get("drive") == "R" else 0)
-            self.cmb_fdrive.blockSignals(False)
+        side = (self.store.junctions.edit_of(jid).shape.P.get("drive") if mine else
+                self.store.meta.get("drive") if self.store else "L")
+        self.cmb_fdrive.blockSignals(True)
+        self.cmb_fdrive.setCurrentIndex(1 if side == "R" else 0)
+        self.cmb_fdrive.blockSignals(False)
 
     def _shape_placed(self, junction_id):
         self.btn_fload.setChecked(False)
@@ -1839,8 +1841,14 @@ class RsdDock(QDockWidget):
         self.iface.mapCanvas().setFocus()
 
     def _drive_changed(self, *_):
-        from qgis.core import QgsSettings
-        QgsSettings().setValue("RoadFurnitureDesigner/drive", self.cmb_fdrive.currentData())
+        if self.store is None:
+            return
+        side = self.cmb_fdrive.currentData()
+        self.store.set_meta(drive=side)                 # kept with the project, never carried to another one
+        if side == "R":
+            self.iface.messageBar().pushMessage(
+                "Road Furniture Designer", "Only junctions of your own shape change to traffic on the right. Signs, "
+                "standard junctions and roundabouts still follow the RDM, for traffic on the left.", MSG_WARNING, 12)
         jid = self._selected_junction()
         e = self.store.junctions.edit_of(jid) if jid else None
         if e is not None and e.kit == "FREE":
@@ -1899,6 +1907,8 @@ class RsdDock(QDockWidget):
             self.iface.messageBar().pushMessage("Road Furniture Designer", "Select a junction in the list",
                                                 MSG_WARNING, 6)
             return
+        was = self.store.junctions.edit_of(jid)
+        right = was is not None and was.kit == "FREE" and was.shape.P.get("drive") == "R" and kit != "FREE"
         try:
             with _busy():
                 _n, finds, _s = self.store.swap_junction(jid, kit, self.junction_settings()["splay"])
@@ -1906,7 +1916,9 @@ class RsdDock(QDockWidget):
             self.iface.messageBar().pushMessage("Road Furniture Designer", str(ex), MSG_WARNING, 8)
             return
         self._after_junction_change(jid, f"Changed to type {kit}"
-                                    + "".join(f"; {t}" for lvl, t in finds if lvl != "info"))
+                                    + ("; it is drawn and signed for traffic on the left, as the RDM" if right else "")
+                                    + "".join(f"; {t}" for lvl, t in finds if lvl != "info"),
+                                    MSG_WARNING if right else MSG_INFO)
 
     def fit_junction(self):
         jid = self._selected_junction()

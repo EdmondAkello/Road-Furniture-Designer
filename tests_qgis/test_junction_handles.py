@@ -308,3 +308,42 @@ def test_handles_follow_undo_and_removal(dock):
     dock.store.remove_junction(jid)
     dock.refresh()
     assert dock.sh_tool.edit is None
+
+
+def _signs(d):
+    return sorted((f["sign_code"], f["facing"], f["side"], round(f["chainage_m"], 2), round(f["offset_m"], 2))
+                  for f in d.store.signs.getFeatures())
+
+
+def test_the_traffic_side_of_own_shapes_leaves_signs_and_standard_types_alone(dock, tmp_path):
+    from road_furniture_designer.rfd.autoplace import AutoConfig
+    out = []
+    for side in "LR":
+        dock.cmb_fdrive.setCurrentIndex(dock.cmb_fdrive.findData(side))
+        jid = place(dock, "C")
+        rbt = dock.jn_tool
+        dock.cmb_jtype.setCurrentIndex(dock.cmb_jtype.findData("RBT"))
+        rbt.click(QgsPointXY(E0 + 480, N0 + 0.5))
+        r = rbt.place_roundabout()
+        shape = free_at(dock, 120)
+        x = QgsPointXY(E0 + 200, N0 + 6)
+        dock.store.add_sign(x.x(), x.y(), "P1", facing="Auto")
+        dock.store.refresh_junction_warnings(AutoConfig())
+        assert not [f for f in dock.store.signs.getFeatures() if f["rule"] == f"junction:{shape}"]
+        out.append((_signs(dock), shapes(dock, jid), shapes(dock, r)))
+        for j in (jid, r, shape):
+            dock.store.remove_junction(j)
+        dock.store.signs.dataProvider().truncate()
+        dock.store.signs.reload()
+    assert {"W2", "R2", "W17", "P1"} <= {c for c, *_ in out[0][0]}                # junction, roundabout and placed signs
+    assert out[0] == out[1]
+    assert dock.store.meta["drive"] == "R"
+    dock.create_from_line(str(tmp_path / "other.gpkg"), dock._road_line_layers()[0], "R5", "R7")
+    assert dock.junction_settings()["drive"] == "L"                              # another project starts on the left
+
+
+def free_at(d, x):
+    d.cmb_jtype.setCurrentIndex(d.cmb_jtype.findData("FREE"))
+    d.jn_tool.click(QgsPointXY(E0 + x, N0 + 0.5))
+    d.jn_tool.click(QgsPointXY(E0 + x, N0 + 50))
+    return d.jn_tool.place_free()

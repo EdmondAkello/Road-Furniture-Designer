@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **Junctions of your own shape** (type FREE): any number of arms in any direction, each with its own entry and exit width, length, corner radius and turning lane; then islands (splitter, painted, round, any polygon), give way and stop lines, crossings, centre and lane lines, arrows and edge lines, added by clicking and changed by their handles. Traffic keeps left or right. A shape can be saved to a file and placed elsewhere.
+- **Junctions of your own shape** (type FREE): any number of arms in any direction, each with its own entry and exit width, length, corner radius and turning lane; then islands (splitter, painted, round, any polygon), give way and stop lines, crossings, centre and lane lines, arrows and edge lines, added by clicking and changed by their handles. Traffic keeps left or right in these shapes, a choice kept with the project; signs and standard types still follow the RDM, for traffic on the left. A shape can be saved to a file and placed elsewhere.
 - **A project from a line.** "From a line" makes the road from a line drawn or traced in QGIS, with no LandXML: bends are rounded with arcs within 0.25 m, the edges come from a standard section, and other lines nearby become side roads to snap to.
 - **Reshape:** drag a placed junction's point, side road, kerb returns (each corner on its own), splitter island and tapers, or a roundabout's circles and arms. The pieces, quantities and signs follow, and every drag can be undone.
 - **Swap type** puts another type of junction or a roundabout in the same place, on the same roads. Any standard type can be opened up into your own shape.
