@@ -500,7 +500,7 @@ See [CONTRIBUTING](.github/CONTRIBUTING.md) and the [code of conduct](.github/CO
 
 ## History and licence
 
-See [CHANGELOG.md](CHANGELOG.md). The plugin began in November 2026 as RoadSign Designer and was renamed Road Furniture Designer as its scope grew to markings, barriers and traffic calming. Licensed under the GNU General Public License version 2 or later; see [LICENSE](LICENSE). The sign artwork is drawn from the figures of the Kenya Road Design Manual Part 6.2 (Ministry of Roads and Transport, 2025).
+See [CHANGELOG.md](CHANGELOG.md). The plugin began in November 2026 as RoadSign Designer and was renamed Road Furniture Designer as its scope grew to markings, barriers and traffic calming. Copyright (C) 2026 Edmond Akello. Road Furniture Designer is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 2 of the License, or (at your option) any later version; see [LICENSE](LICENSE). The sign artwork is drawn from the figures of the Kenya Road Design Manual Part 6.2 (Ministry of Roads and Transport, 2025).
 
 ## Citation
 

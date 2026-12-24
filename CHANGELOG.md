@@ -4,6 +4,8 @@
 
 ### Documentation
 - README front page: a one-line summary, three figures from the demonstration road and the highlights before the details; test counts brought up to date; the 0.12.0 DOI added to the citation and `CITATION.cff`.
+- `LICENSE` holds the full text of the GNU General Public License version 2, so that GitHub and other services recognise it. The licence is unchanged: version 2 or any later version, as each release has stated.
+- Support notes in `.github/SUPPORT.md`.
 
 ## 0.12.1 — 2026-11-13
 
